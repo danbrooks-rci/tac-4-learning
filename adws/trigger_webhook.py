@@ -10,6 +10,19 @@ FastAPI webhook endpoint that receives GitHub issue events and triggers ADW work
 Responds immediately to meet GitHub's 10-second timeout by launching adw_plan_build.py
 in the background.
 
+Request Logging:
+All incoming HTTP requests are logged with the following format:
+    {method} {path} status={status_code} duration={duration}ms ip={client_ip}
+
+Example log output:
+    POST /gh-webhook status=200 duration=12.34ms ip=140.82.115.1
+    GET /health status=200 duration=5.67ms ip=127.0.0.1
+
+Log levels:
+    - INFO: 2xx and 3xx responses (successful requests)
+    - WARNING: 4xx responses (client errors)
+    - ERROR: 5xx responses (server errors)
+
 Usage: uv run trigger_webhook.py
 
 Environment Requirements:
@@ -17,9 +30,11 @@ Environment Requirements:
 - All adw_plan_build.py requirements (GITHUB_PAT, ANTHROPIC_API_KEY, etc.)
 """
 
+import logging
 import os
 import subprocess
 import sys
+import time
 from fastapi import FastAPI, Request
 from dotenv import load_dotenv
 import uvicorn
@@ -31,10 +46,88 @@ load_dotenv()
 # Configuration
 PORT = int(os.getenv("PORT", "8001"))
 
+# Configure request logging
+request_logger = logging.getLogger("adw.webhook.requests")
+request_logger.setLevel(logging.INFO)
+
+# Console handler for request logs
+console_handler = logging.StreamHandler(sys.stdout)
+console_handler.setLevel(logging.INFO)
+console_formatter = logging.Formatter(
+    '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S'
+)
+console_handler.setFormatter(console_formatter)
+request_logger.addHandler(console_handler)
+
 # Create FastAPI app
 app = FastAPI(title="ADW Webhook Trigger", description="GitHub webhook endpoint for ADW")
 
 print(f"Starting ADW Webhook Trigger on port {PORT}")
+
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    """
+    Middleware to log all incoming HTTP requests with method, path, status, duration, and client IP.
+
+    This middleware:
+    1. Captures request details (method, path, client IP) before processing
+    2. Records start timestamp for duration calculation
+    3. Processes the request through endpoint handlers
+    4. Captures response details (status code, duration)
+    5. Logs structured message with appropriate log level based on status code
+
+    Log levels:
+    - INFO: 2xx and 3xx responses (successful requests)
+    - WARNING: 4xx responses (client errors like 404, 400)
+    - ERROR: 5xx responses (server errors like 500, 503)
+    """
+    # Capture request details
+    method = request.method
+    path = request.url.path
+    query_params = str(request.url.query) if request.url.query else ""
+    client_ip = request.client.host if request.client else "unknown"
+
+    # Build path with query params if present
+    full_path = f"{path}?{query_params}" if query_params else path
+
+    # Record start time
+    start_time = time.time()
+
+    try:
+        # Process the request
+        response = await call_next(request)
+
+        # Calculate duration
+        duration_ms = (time.time() - start_time) * 1000
+
+        # Get status code
+        status_code = response.status_code
+
+        # Build log message
+        log_message = f"{method} {full_path} status={status_code} duration={duration_ms:.2f}ms ip={client_ip}"
+
+        # Log with appropriate level based on status code
+        if 200 <= status_code < 400:
+            request_logger.info(log_message)
+        elif 400 <= status_code < 500:
+            request_logger.warning(log_message)
+        else:  # 5xx errors
+            request_logger.error(log_message)
+
+        return response
+
+    except Exception as e:
+        # Calculate duration even for errors
+        duration_ms = (time.time() - start_time) * 1000
+
+        # Log the error
+        log_message = f"{method} {full_path} error={str(e)} duration={duration_ms:.2f}ms ip={client_ip}"
+        request_logger.error(log_message)
+
+        # Re-raise to let FastAPI handle the exception
+        raise
 
 
 @app.post("/gh-webhook")
