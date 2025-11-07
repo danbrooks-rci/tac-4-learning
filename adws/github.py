@@ -68,9 +68,18 @@ def get_repo_url() -> str:
 
 
 def extract_repo_path(github_url: str) -> str:
-    """Extract owner/repo from GitHub URL."""
-    # Handle both https://github.com/owner/repo and https://github.com/owner/repo.git
-    return github_url.replace("https://github.com/", "").replace(".git", "")
+      """Extract owner/repo from GitHub URL."""
+      # Handle HTTPS: https://github.com/owner/repo
+      # Handle SSH: git@github.com:owner/repo or git@custom.github.com:owner/repo
+
+      if github_url.startswith("git@"):
+          # SSH format: git@domain:owner/repo.git
+          # Split on ':' and take the part after it
+          path = github_url.split(":", 1)[1]
+          return path.replace(".git", "")
+      else:
+          # HTTPS format
+          return github_url.replace("https://github.com/", "").replace(".git", "")
 
 
 def fetch_issue(issue_number: str, repo_path: str) -> GitHubIssue:
