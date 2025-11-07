@@ -30,6 +30,7 @@ Environment Requirements:
 import subprocess
 import sys
 import os
+import re
 import logging
 from typing import Tuple, Optional, Union
 from dotenv import load_dotenv
@@ -137,13 +138,17 @@ def classify_issue(
     if not issue_response.success:
         return None, issue_response.output
 
-    issue_command = issue_response.output.strip()
+    # Extract the last command from the output (handles verbose responses)
+    output_text = issue_response.output.strip()
+    command_match = re.search(r'(/chore|/bug|/feature|\b0\b)', output_text)
+
+    if not command_match:
+        return None, f"No valid command found in response: {issue_response.output}"
+
+    issue_command = command_match.group(1)
 
     if issue_command == "0":
         return None, f"No command selected: {issue_response.output}"
-
-    if issue_command not in ["/chore", "/bug", "/feature"]:
-        return None, f"Invalid command selected: {issue_response.output}"
 
     return issue_command, None  # type: ignore
 
